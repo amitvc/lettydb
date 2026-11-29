@@ -21,30 +21,19 @@ class BufferPoolManager;
  */
 class PageGuard {
  public:
-  /** @brief Constructs an empty, invalid guard that holds no page. */
+
   PageGuard();
 
-  /**
-   * @brief Constructs a guard managing an already-pinned page.
-   * @param bpm The BufferPoolManager that owns the frame.
-   * @param page The pinned Page pointer (or nullptr for an invalid guard).
-   */
   PageGuard(BufferPoolManager* bpm, Page* page);
 
-  /** @brief Unpins the managed page (if valid) with its current dirty status. */
+  /**
+   * Unpins the managed page (if valid) with its current dirty status.
+   **/
   ~PageGuard();
 
   PageGuard(const PageGuard&) = delete;
   PageGuard& operator=(const PageGuard&) = delete;
-
-  /** @brief Transfers ownership of the pinned page from `other` to this guard. */
   PageGuard(PageGuard&& other) noexcept;
-
-  /**
-   * @brief Unpins any currently held page and transfers ownership from `other`.
-   * @param other The guard to move from (left in an invalid state).
-   * @return Reference to this guard.
-   */
   PageGuard& operator=(PageGuard&& other) noexcept;
 
   /**
@@ -54,42 +43,118 @@ class PageGuard {
    */
   void drop();
 
-  /** @brief Returns true if this guard holds a valid pinned page. */
   bool is_valid() const;
 
-  /** @brief Boolean conversion shorthand for `is_valid()`. */
   explicit operator bool() const;
 
-  /** @brief Returns the page ID of the managed page. */
   page_id_t get_page_id() const;
 
-  /** @brief Returns a mutable pointer to the 4 KB page buffer without marking dirty. */
+  /** @brief
+   * Returns a mutable pointer to the 4 KB page buffer without marking dirty.
+   **/
   char* get_data();
 
-  /** @brief Returns a read-only pointer to the 4 KB page buffer. */
+  /** @brief
+   * Returns a read-only pointer to the 4 KB page buffer.
+   **/
   const char* get_data() const;
 
-  /** @brief Returns a mutable pointer to the page body (after PageHeader). */
+  /** @brief
+   * Returns a mutable pointer to the page body (after PageHeader).
+   **/
   char* get_body();
 
-  /** @brief Returns a read-only pointer to the page body (after PageHeader). */
+  /** @brief
+   * Returns a read-only pointer to the page body (after PageHeader).
+   **/
   const char* get_body() const;
 
-  /** @brief Marks the managed page as dirty in the BufferPoolManager immediately. */
+  /** @brief
+   * Marks the managed page as dirty in the BufferPoolManager immediately.
+   **/
   void mark_dirty();
 
-  /** @brief Returns true if the managed page is currently marked dirty in the BufferPoolManager. */
+  /** @brief
+   * Returns true if the managed page is currently marked dirty in the BufferPoolManager.
+   **/
   bool is_dirty() const;
 
-  /** @brief Returns the underlying mutable Page pointer. */
+  /** @brief
+   * Returns the underlying mutable Page pointer.
+   **/
   Page* get_page();
 
-  /** @brief Returns the underlying read-only Page pointer. */
   const Page* get_page() const;
 
  private:
   BufferPoolManager* bpm_{nullptr};
   Page* page_{nullptr};
+};
+
+
+/**
+ * @class SharedPageGuard
+ * Move-only guard holding a pin and a shared (read) latch on a Page.
+ * Releases the latch first, then unpins on drop/destruction.
+ */
+class SharedPageGuard {
+ public:
+  SharedPageGuard();
+  SharedPageGuard(BufferPoolManager* bpm, Page* page);
+  ~SharedPageGuard();
+
+  SharedPageGuard(const SharedPageGuard&) = delete;
+  SharedPageGuard& operator=(const SharedPageGuard&) = delete;
+
+  SharedPageGuard(SharedPageGuard&& other) noexcept;
+  SharedPageGuard& operator=(SharedPageGuard&& other) noexcept;
+
+  void drop();
+  bool is_valid() const;
+  explicit operator bool() const;
+
+  page_id_t get_page_id() const;
+  const char* get_data() const;
+  const char* get_body() const;
+  const Page* get_page() const;
+
+ private:
+  PageGuard guard_;
+};
+
+/**
+ * @class ExclusivePageGuard
+ * Move-only guard holding a pin and an exclusive (write) latch on a Page.
+ * Releases the latch first, then unpins on drop/destruction.
+ */
+class ExclusivePageGuard {
+ public:
+  ExclusivePageGuard();
+  ExclusivePageGuard(BufferPoolManager* bpm, Page* page);
+  ~ExclusivePageGuard();
+
+  ExclusivePageGuard(const ExclusivePageGuard&) = delete;
+  ExclusivePageGuard& operator=(const ExclusivePageGuard&) = delete;
+
+  ExclusivePageGuard(ExclusivePageGuard&& other) noexcept;
+  ExclusivePageGuard& operator=(ExclusivePageGuard&& other) noexcept;
+
+  void drop();
+  bool is_valid() const;
+  explicit operator bool() const;
+
+  page_id_t get_page_id() const;
+  char* get_data();
+  const char* get_data() const;
+  char* get_body();
+  const char* get_body() const;
+  void mark_dirty();
+  bool is_dirty() const;
+  Page* get_page();
+  const Page* get_page() const;
+
+ private:
+  PageGuard guard_;
 };
 
 }

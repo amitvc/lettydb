@@ -81,6 +81,7 @@ AnalysisResult RecoveryManager::analyze_from(lsn_t checkpoint_lsn) {
 	// The ATT and DTP are actually read from the EndCheckpoint record. These 2 structures are important for us to
 	// identify which active transactions and dirty pages were in the system at the time check point was taken.
 	for (const auto &record : records) {
+	  // The checkpoint marker keeps the LSN of the begin checkpoint record. So we check it here.
 	  if (record.header.lsn == checkpoint_lsn &&
 		  record.header.type == LogRecordType::BEGIN_CHECKPOINT) {
 		// System records such as these don't have transaction id's set.
@@ -133,7 +134,6 @@ void RecoveryManager::apply_checkpoint_snapshot(const LogRecord &record,
   if (!deserialize_checkpoint_patch(record.payload, patch)) {
 	return;
   }
-
   for (const auto &[page_id, rec_lsn] : patch.dirty_pages) {
 	dirty_page_table[page_id] = rec_lsn;
   }

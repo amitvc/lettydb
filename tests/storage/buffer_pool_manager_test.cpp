@@ -3,6 +3,11 @@
 #include <filesystem>
 #include <memory>
 #include <cstring>
+#include <thread>
+#include <atomic>
+#include <vector>
+
+using testing::NiceMock;
 
 #include "buffer/buffer_pool_manager.h"
 #include "buffer/lru_replacer.h"
@@ -25,7 +30,11 @@ class BufferPoolManagerTest : public ::testing::Test {
  protected:
   static constexpr size_t POOL_SIZE = 4;
 
-  MockDiskManager mock_disk_;
+  NiceMock<MockDiskManager> mock_disk_;
+
+  BufferPoolManagerTest() {
+    ON_CALL(mock_disk_, sync()).WillByDefault(testing::Return(true));
+  }
 
   std::unique_ptr<BufferPoolManager> CreateBPM() {
     return std::make_unique<BufferPoolManager>(
@@ -711,4 +720,117 @@ TEST_F(BufferPoolManagerTest, DirtyEvictionFlushesWalToPageLsn) {
   }
 
   std::filesystem::remove_all(test_dir);
+}
+
+TEST_F(BufferPoolManagerTest, SharedPageGuardConcurrentReads) {
+  auto bpm = CreateBPM();
+  EXPECT_CALL(mock_disk_, read_page(10, testing::_))
+      .WillOnce(testing::Return(IOResult::SUCCESS));
+
+  constexpr int THREAD_COUNT = 8;
+  std::atomic<int> ready_count{0};
+  std::atomic<bool> start{false};
+  std::vector<std::thread> threads;
+
+  for (int i = 0; i < THREAD_COUNT; ++i) {
+    threads.emplace_back([&]() {
+      ++ready_count;
+      while (!start.load()) {}
+
+      auto guard = bpm->fetch_shared_guard(10);
+      EXPECT_TRUE(guard.is_valid());
+      EXPECT_EQ(guard.get_page_id(), 10);
+      EXPECT_GE(guard.get_page()->get_pin_count(), 1);
+    });
+  }
+
+  while (ready_count.load() < THREAD_COUNT) {}
+  start.store(true);
+
+  for (auto& t : threads) {
+    t.join();
+  }
+
+  Page* page = bpm->fetch_page(10);
+  ASSERT_NE(page, nullptr);
+  EXPECT_EQ(page->get_pin_count(), 1);
+  bpm->unpin_page(10, false);
+}
+
+TEST_F(BufferPoolManagerTest, ExclusivePageGuardBlocksReadersUntilDropped) {
+  auto bpm = CreateBPM();
+  EXPECT_CALL(mock_disk_, read_page(20, testing::_))
+      .WillOnce(testing::Return(IOResult::SUCCESS));
+
+  auto write_guard = bpm->fetch_exclusive_guard(20);
+  ASSERT_TRUE(write_guard.is_valid());
+  std::memset(write_guard.get_body(), 'X', 10);
+
+  std::atomic<bool> reader_finished{false};
+  std::thread reader([&]() {
+    auto read_guard = bpm->fetch_shared_guard(20);
+    EXPECT_TRUE(read_guard.is_valid());
+    EXPECT_EQ(std::memcmp(read_guard.get_body(), "XXXXXXXXXX", 10), 0);
+    reader_finished.store(true);
+  });
+
+  std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  EXPECT_FALSE(reader_finished.load());
+
+  write_guard.drop();
+
+  reader.join();
+  EXPECT_TRUE(reader_finished.load());
+}
+
+TEST_F(BufferPoolManagerTest, GuardMoveSemanticsTransfersLockAndPin) {
+  auto bpm = CreateBPM();
+  EXPECT_CALL(mock_disk_, read_page(30, testing::_))
+      .WillOnce(testing::Return(IOResult::SUCCESS));
+
+  {
+    auto g1 = bpm->fetch_exclusive_guard(30);
+    EXPECT_TRUE(g1.is_valid());
+    EXPECT_EQ(g1.get_page()->get_pin_count(), 1);
+
+    auto g2 = std::move(g1);
+    EXPECT_FALSE(g1.is_valid());
+    EXPECT_TRUE(g2.is_valid());
+    EXPECT_EQ(g2.get_page()->get_pin_count(), 1);
+
+    ExclusivePageGuard g3;
+    g3 = std::move(g2);
+    EXPECT_FALSE(g2.is_valid());
+    EXPECT_TRUE(g3.is_valid());
+    EXPECT_EQ(g3.get_page()->get_pin_count(), 1);
+  }
+
+  Page* page = bpm->fetch_page(30);
+  ASSERT_NE(page, nullptr);
+  EXPECT_EQ(page->get_pin_count(), 1);
+  bpm->unpin_page(30, false);
+}
+
+TEST_F(BufferPoolManagerTest, ConcurrentDPTUpdatesDoNotBlock) {
+  auto bpm = CreateBPM();
+
+  constexpr int THREAD_COUNT = 8;
+  constexpr int OPS_PER_THREAD = 1000;
+  std::vector<std::thread> threads;
+
+  for (int t = 0; t < THREAD_COUNT; ++t) {
+    threads.emplace_back([&, t]() {
+      for (int i = 0; i < OPS_PER_THREAD; ++i) {
+        page_id_t pid = static_cast<page_id_t>(t * 1000 + i);
+        bpm->update_dirtied_page_lsn(pid, static_cast<lsn_t>(pid + 1));
+      }
+    });
+  }
+
+  for (auto& t : threads) {
+    t.join();
+  }
+
+  auto dpt = bpm->get_dirty_page_table();
+  EXPECT_EQ(dpt.size(), THREAD_COUNT * OPS_PER_THREAD);
 }

@@ -172,6 +172,10 @@ class BufferPoolManager {
    */
   PageGuard allocate_page_guard(page_id_t page_id);
 
+  SharedPageGuard fetch_shared_guard(page_id_t page_id);
+  ExclusivePageGuard fetch_exclusive_guard(page_id_t page_id);
+  ExclusivePageGuard allocate_exclusive_guard(page_id_t page_id);
+
   /**
    * @brief Marks a cached page as dirty under the buffer pool latch.
    * @param page_id The page ID to mark dirty.
@@ -276,7 +280,7 @@ class BufferPoolManager {
   // Each frame is exactly one database page and starts at a page-aligned address,
   // which keeps the in-memory layout consistent with the disk page size.
   char* page_data_buffer_ = nullptr;
-  std::vector<Page> pages_;
+  std::unique_ptr<Page[]> pages_;
 
   // Runtime mapping of page_id → frame_id. Tells the BPM which frame currently
   // holds a given page. A page can land in any frame — there is no fixed formula.
@@ -288,6 +292,7 @@ class BufferPoolManager {
   // It tracks for every dirty page the lsn of the wal record that was written when the page was first mutated when it was last
   // read from disk.
   std::unordered_map<page_id_t, lsn_t> dirty_page_table_;
+  mutable std::mutex dpt_latch_;
 
   std::list<frame_id_t> free_list_;
   std::unique_ptr<PageReplacer> replacer_;

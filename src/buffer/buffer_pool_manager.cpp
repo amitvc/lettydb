@@ -11,7 +11,7 @@ BufferPoolManager::BufferPoolManager(IDiskManager& disk_manager, size_t pool_siz
     : disk_manager_(disk_manager),
       log_manager_(log_manager),
       pool_size_(pool_size),
-      pages_(pool_size_),
+      pages_(std::make_unique<Page[]>(pool_size_)),
       replacer_(std::move(replacer)) {
 
   if (pool_size_ == 0) {
@@ -148,6 +148,30 @@ PageGuard BufferPoolManager::allocate_page_guard(page_id_t page_id) {
   return PageGuard(this, page);
 }
 
+SharedPageGuard BufferPoolManager::fetch_shared_guard(page_id_t page_id) {
+  Page* page = fetch_page(page_id);
+  if (page == nullptr) {
+    return SharedPageGuard();
+  }
+  return SharedPageGuard(this, page);
+}
+
+ExclusivePageGuard BufferPoolManager::fetch_exclusive_guard(page_id_t page_id) {
+  Page* page = fetch_page(page_id);
+  if (page == nullptr) {
+    return ExclusivePageGuard();
+  }
+  return ExclusivePageGuard(this, page);
+}
+
+ExclusivePageGuard BufferPoolManager::allocate_exclusive_guard(page_id_t page_id) {
+  Page* page = allocate_page(page_id);
+  if (page == nullptr) {
+    return ExclusivePageGuard();
+  }
+  return ExclusivePageGuard(this, page);
+}
+
 Page* BufferPoolManager::allocate_page(page_id_t page_id) {
   std::lock_guard<std::mutex> lock(latch_);
 
@@ -225,7 +249,10 @@ bool BufferPoolManager::flush_page_internal(Page& page) {
     return false;
   }
   page.set_dirty(false);
-  dirty_page_table_.erase(page.get_page_id());
+  {
+    std::lock_guard<std::mutex> dpt_lock(dpt_latch_);
+    dirty_page_table_.erase(page.get_page_id());
+  }
   ++flushes_;
   return true;
 }
@@ -344,7 +371,10 @@ bool BufferPoolManager::delete_page(page_id_t page_id) {
   // Clean up
   page.reset();
   page_table_.erase(it);
-  dirty_page_table_.erase(page_id);
+  {
+    std::lock_guard<std::mutex> dpt_lock(dpt_latch_);
+    dirty_page_table_.erase(page_id);
+  }
   free_list_.push_back(frame_id);
 
   return true;
@@ -361,13 +391,12 @@ CacheStats BufferPoolManager::get_cache_stats() const {
 }
 
 void BufferPoolManager::update_dirtied_page_lsn(page_id_t page_id, lsn_t lsn) {
-  std::lock_guard<std::mutex> lock(latch_);
-  // Emplace : If the key already exists the operation is noops.
+  std::lock_guard<std::mutex> lock(dpt_latch_);
   dirty_page_table_.emplace(page_id, lsn);
 }
 
 std::unordered_map<page_id_t, lsn_t> BufferPoolManager::get_dirty_page_table() const {
-  std::lock_guard<std::mutex> lock(latch_);
+  std::lock_guard<std::mutex> lock(dpt_latch_);
   return dirty_page_table_;
 }
 

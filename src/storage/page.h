@@ -3,6 +3,7 @@
 #include <cassert>
 #include <cstring>
 #include <iostream>
+#include <shared_mutex>
 #include "storage/config.h"
 #include "storage/storage_def.h"
 
@@ -83,59 +84,59 @@ class Page {
   /** @brief Returns true if the in-memory content differs from what is on disk. */
   bool is_dirty() const { return is_dirty_; }
 
-  PageHeader get_header() const {
+  inline PageHeader get_header() const {
     assert(data_ != nullptr);
     PageHeader header{};
     std::memcpy(&header, data_, PAGE_HEADER_SIZE);
     return header;
   }
 
-  void set_header(const PageHeader& header) {
+  inline void set_header(const PageHeader& header) {
     assert(data_ != nullptr);
     std::memcpy(data_, &header, PAGE_HEADER_SIZE);
   }
 
-  lsn_t get_page_lsn() const {
+  inline lsn_t get_page_lsn() const {
     return get_header().page_lsn;
   }
 
-  void set_page_lsn(lsn_t lsn) {
+  inline void set_page_lsn(lsn_t lsn) {
     PageHeader header = get_header();
     header.page_lsn = lsn;
     set_header(header);
   }
 
-  page_id_t get_next_page_id() const {
+  inline page_id_t get_next_page_id() const {
     return get_header().next_page_id;
   }
 
-  void set_next_page_id(page_id_t next_page_id) {
+  inline void set_next_page_id(page_id_t next_page_id) {
     PageHeader header = get_header();
     header.next_page_id = next_page_id;
     set_header(header);
   }
 
-  page_id_t get_prev_page_id() const {
+  inline page_id_t get_prev_page_id() const {
     return get_header().prev_page_id;
   }
 
-  void set_prev_page_id(page_id_t prev_page_id) {
+  inline void set_prev_page_id(page_id_t prev_page_id) {
     PageHeader header = get_header();
     header.prev_page_id = prev_page_id;
     set_header(header);
   }
 
-  uint16_t get_table_id() const {
+  inline uint16_t get_table_id() const {
     return get_header().table_id;
   }
 
-  void set_table_id(uint16_t table_id) {
+  inline void set_table_id(uint16_t table_id) {
     PageHeader header = get_header();
     header.table_id = table_id;
     set_header(header);
   }
 
-  PageType get_page_type() const {
+  inline PageType get_page_type() const {
     return get_header().page_type;
   }
 
@@ -143,6 +144,22 @@ class Page {
     PageHeader header = get_header();
     header.page_type = type;
     set_header(header);
+  }
+
+  inline void lock_shared() const {
+	rwlatch_.lock_shared();
+  }
+
+  inline void unlock_shared() const {
+	rwlatch_.unlock_shared();
+  }
+
+  inline void lock_exclusive() {
+	rwlatch_.lock();
+  }
+
+  inline void unlock_exclusive() {
+	rwlatch_.unlock();
   }
 
  private:
@@ -170,6 +187,7 @@ class Page {
   page_id_t page_id_ = INVALID_PAGE_ID;
   int pin_count_ = 0;
   bool is_dirty_ = false;
+  mutable std::shared_mutex rwlatch_;
 };
 
 }
