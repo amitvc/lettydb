@@ -1,12 +1,15 @@
 #include "buffer/buffer_pool_manager.h"
+#include "storage/log_manager.h"
 #include "common/logger.h"
 #include <stdexcept>
 
 namespace letty {
 
 BufferPoolManager::BufferPoolManager(IDiskManager& disk_manager, size_t pool_size,
-                                     std::unique_ptr<PageReplacer> replacer)
+                                     std::unique_ptr<PageReplacer> replacer,
+                                     LogManager* log_manager)
     : disk_manager_(disk_manager),
+      log_manager_(log_manager),
       pool_size_(pool_size),
       pages_(pool_size_),
       replacer_(std::move(replacer)) {
@@ -209,6 +212,13 @@ std::optional<frame_id_t> BufferPoolManager::acquire_frame() {
 }
 
 bool BufferPoolManager::flush_page_internal(Page& page) {
+  if (log_manager_ != nullptr && page.get_page_lsn() != INVALID_LSN) {
+    if (!log_manager_->flush_to_lsn(page.get_page_lsn())) {
+      LOG_BPM_ERROR("Failed to flush WAL to LSN {} before flushing page {}",
+                    page.get_page_lsn(), page.get_page_id());
+      return false;
+    }
+  }
   IOResult result = disk_manager_.write_page(page.get_page_id(), page.get_data());
   if (result != IOResult::SUCCESS) {
     LOG_BPM_ERROR("Failed to write page {}", page.get_page_id());

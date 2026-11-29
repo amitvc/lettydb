@@ -1,11 +1,13 @@
 #include <gtest/gtest.h>
 #include <gmock/gmock.h>
+#include <filesystem>
 #include <memory>
 #include <cstring>
 
 #include "buffer/buffer_pool_manager.h"
 #include "buffer/lru_replacer.h"
 #include "storage/disk_manager.h"
+#include "storage/log_manager.h"
 
 using namespace letty;
 
@@ -660,4 +662,53 @@ TEST_F(BufferPoolManagerTest, DeletePageRemovesDPTEntry) {
 
   auto dpt = bpm->get_dirty_page_table();
   EXPECT_EQ(dpt.size(), 0);  // entry removed on delete
+}
+
+TEST_F(BufferPoolManagerTest, DirtyEvictionFlushesWalToPageLsn) {
+  const std::string test_dir = "test_bpm_wal_dir";
+  std::filesystem::remove_all(test_dir);
+  std::filesystem::create_directories(test_dir);
+  const std::string wal_prefix = test_dir + "/test.wal";
+
+  {
+    LogManager log_mgr(wal_prefix, DEFAULT_WAL_SEGMENT_SIZE, 60000);
+    auto bpm = std::make_unique<BufferPoolManager>(
+        mock_disk_, 2, std::make_unique<LRUPageReplacer>(), &log_mgr);
+
+    EXPECT_CALL(mock_disk_, read_page(0, testing::_))
+        .WillOnce(testing::Return(IOResult::SUCCESS));
+    EXPECT_CALL(mock_disk_, read_page(1, testing::_))
+        .WillOnce(testing::Return(IOResult::SUCCESS));
+
+    Page* page0 = bpm->fetch_page(0);
+    Page* page1 = bpm->fetch_page(1);
+    ASSERT_NE(page0, nullptr);
+    ASSERT_NE(page1, nullptr);
+
+    LogRecord rec1{};
+    ASSERT_TRUE(build_transaction_record(LogRecordType::BEGIN, 1, rec1));
+    ASSERT_NE(log_mgr.append_record(rec1), INVALID_LSN);
+
+    LogRecord rec2{};
+    ASSERT_TRUE(build_transaction_record(LogRecordType::BEGIN, 2, rec2));
+    lsn_t lsn = log_mgr.append_record(rec2);
+    ASSERT_NE(lsn, INVALID_LSN);
+    EXPECT_LT(log_mgr.get_flushed_lsn(), lsn);
+
+    page0->set_page_lsn(lsn);
+    bpm->unpin_page(0, true);
+    bpm->unpin_page(1, false);
+
+    EXPECT_CALL(mock_disk_, write_page(0, testing::_))
+        .WillOnce(testing::Return(IOResult::SUCCESS));
+    EXPECT_CALL(mock_disk_, read_page(2, testing::_))
+        .WillOnce(testing::Return(IOResult::SUCCESS));
+
+    Page* page2 = bpm->fetch_page(2);
+    ASSERT_NE(page2, nullptr);
+    EXPECT_GT(log_mgr.get_flushed_lsn(), lsn);
+    bpm->unpin_page(2, false);
+  }
+
+  std::filesystem::remove_all(test_dir);
 }

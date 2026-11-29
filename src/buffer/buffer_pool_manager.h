@@ -15,6 +15,8 @@
 
 namespace letty {
 
+class LogManager;
+
 /** @brief
  * Snapshot of buffer pool cache performance counters.
  * */
@@ -87,7 +89,8 @@ struct CacheStats {
 class BufferPoolManager {
  public:
   BufferPoolManager(IDiskManager& disk_manager, size_t pool_size,
-                    std::unique_ptr<PageReplacer> replacer); // We can inject different implementation of PageReplacer
+                    std::unique_ptr<PageReplacer> replacer,
+                    LogManager* log_manager = nullptr); // We can inject different implementation of PageReplacer
 
   /**
    * Flush all dirty pages to disk.
@@ -266,6 +269,7 @@ class BufferPoolManager {
 
  private:
   IDiskManager& disk_manager_;
+  LogManager* log_manager_;
   size_t pool_size_;
 
   // PAGE_SIZE-aligned slab. Frame i occupies page_data_buffer_ + (i * PAGE_SIZE).

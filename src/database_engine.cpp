@@ -17,9 +17,9 @@ namespace letty {
 
 DatabaseEngine::DatabaseEngine(const std::string& db_path) {
   disk_manager_ = std::make_unique<DiskManager>(db_path);
-  buffer_pool_ = std::make_unique<BufferPoolManager>(
-      *disk_manager_, DEFAULT_POOL_SIZE, std::make_unique<LRUPageReplacer>());
   log_manager_ = std::make_unique<LogManager>(db_path + ".wal");
+  buffer_pool_ = std::make_unique<BufferPoolManager>(
+      *disk_manager_, DEFAULT_POOL_SIZE, std::make_unique<LRUPageReplacer>(), log_manager_.get());
   rollback_manager_ = std::make_unique<RollbackManager>(*log_manager_, *buffer_pool_, db_path);
   txn_manager_ = std::make_unique<TransactionManager>(*log_manager_, *rollback_manager_);
   checkpoint_manager_ = std::make_unique<CheckpointManager>(db_path, *buffer_pool_, *log_manager_, *txn_manager_);

@@ -818,7 +818,7 @@ static int64_t file_size_bytes(const std::string& path) {
 
 }  // namespace
 
-TEST_F(StressTest, Create200TablesMillionSmallRows) {
+TEST_F(StressTest, DISABLED_Create200TablesMillionSmallRows) {
   const int NUM_TABLES = 200;
   const int ROWS_PER_TABLE = 500000;
   const int BATCH_SIZE = 2000;

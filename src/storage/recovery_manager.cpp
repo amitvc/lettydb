@@ -135,16 +135,10 @@ void RecoveryManager::apply_checkpoint_snapshot(const LogRecord &record,
   }
 
   for (const auto &[page_id, rec_lsn] : patch.dirty_pages) {
-	if (dirty_page_table.find(page_id) == dirty_page_table.end()) {
-	  dirty_page_table[page_id] = rec_lsn;
-	}
+	dirty_page_table[page_id] = rec_lsn;
   }
-
   for (const auto &[tran_id, last_lsn] : patch.active_transactions) {
-	auto it = active_transaction_table.find(tran_id);
-	if (it == active_transaction_table.end() || it->second < last_lsn) {
-	  active_transaction_table[tran_id] = last_lsn;
-	}
+	active_transaction_table[tran_id] = last_lsn;
   }
 }
 
@@ -259,7 +253,7 @@ bool RecoveryManager::redo_record(const LogRecord& record, Page* page) {
         LOG_RECOVERY_MGR_ERROR("Failed to deserialize PAGE_UPDATE patch");
         return false;
       }
-      return apply_payload_to_page(page, patch.offset, patch.after_payload);
+      return apply_slot_payload(page, patch.offset, patch.after_payload);
     }
     case LogRecordType::COMPENSATION: {
       CompensationPatch patch{};
@@ -309,21 +303,25 @@ int RecoveryManager::redo(const AnalysisResult &analysis) {
     }
 
     auto dpt_it = analysis.dirty_page_table.find(page_id);
-    if (dpt_it == analysis.dirty_page_table.end() || record.header.lsn < dpt_it->second) {
+    if (dpt_it == analysis.dirty_page_table.end()) {
       skipped_not_in_dpt++;
       LOG_RECOVERY_MGR_DEBUG("Redo skipping LSN {} for page {}: not dirty at this LSN",
                              record.header.lsn, page_id);
       continue;
     }
 
+	auto rec_lsn = dpt_it->second;
+	if (record.header.lsn < rec_lsn) {
+	  skipped_not_in_dpt++;
+	  LOG_RECOVERY_MGR_DEBUG("Redo skipping LSN {} for page {}: record precedes rec_lsn {}",
+							 record.header.lsn, page_id, rec_lsn);
+	  continue;
+	}
+
     bool beyond_eof = (page_id >= bpm_.get_file_size_in_pages());
     PageGuard page_guard = beyond_eof
                                ? bpm_.allocate_page_guard(page_id)
                                : bpm_.fetch_page_guard(page_id);
-    if (!page_guard) {
-      page_guard = bpm_.allocate_page_guard(page_id);
-      beyond_eof = true;
-    }
     Page* page = page_guard.get_page();
     if (!page) {
       LOG_RECOVERY_MGR_WARN("Redo could not fetch or allocate page {}", page_id);
@@ -333,10 +331,10 @@ int RecoveryManager::redo(const AnalysisResult &analysis) {
       materialized_pages++;
     }
 
-	// If the page's LSN is greater than log records lsn then this log record has already been proceesed. Nothing to do here.
+	// If the page's LSN is greater than log records lsn then this log record has already been processed. Nothing to do here.
     if (page->get_page_lsn() >= record.header.lsn) {
       skipped_up_to_date++;
-      LOG_RECOVERY_MGR_DEBUG("Skipping page {} because page_lsn {} >= record_lsn {}",
+      LOG_RECOVERY_MGR_DEBUG("Skipping page {} because page_lsn {} >= record_lsn {}. Page already must have the update.",
                              page_id, page->get_page_lsn(), record.header.lsn);
       continue;
     }

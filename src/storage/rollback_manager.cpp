@@ -5,6 +5,7 @@
 #include "rollback_manager.h"
 
 #include <optional>
+#include <queue>
 #include <utility>
 
 #include "buffer/buffer_pool_manager.h"
@@ -133,33 +134,30 @@ int RollbackManager::undo_transactions(const std::unordered_map<txn_id, lsn_t>& 
   }
 
   LOG_RECOVERY_MGR_INFO("Starting Undo phase for {} loser transaction(s)", active_transactions.size());
-  std::unordered_map<txn_id, lsn_t> next_lsn_to_undo = active_transactions;
+  std::priority_queue<std::pair<lsn_t, txn_id>> undo_heap;
+  for (const auto& [txn, lsn] : active_transactions) {
+    if (lsn != INVALID_LSN) {
+      undo_heap.emplace(lsn, txn);
+    }
+  }
   std::unordered_map<txn_id, lsn_t> last_written_lsn = active_transactions;
   int pages_undone = 0;
   int clrs_skipped = 0;
   int txns_resolved = 0;
 
-  while (!next_lsn_to_undo.empty()) {
-    txn_id current_txn = INVALID_TXN_ID;
-    lsn_t current_lsn = INVALID_LSN;
-    for (const auto& [txn, lsn] : next_lsn_to_undo) {
-      if (current_lsn == INVALID_LSN || lsn > current_lsn) {
-        current_txn = txn;
-        current_lsn = lsn;
-      }
-    }
+  while (!undo_heap.empty()) {
+    auto [current_lsn, current_txn] = undo_heap.top();
+    undo_heap.pop();
 
     std::optional<LogRecord> record_opt = log_manager_.read_record_at(current_lsn);
     if (!record_opt.has_value()) {
       LOG_RECOVERY_MGR_ERROR("Undo could not find log record for LSN {} (txn {})", current_lsn, current_txn);
-      next_lsn_to_undo.erase(current_txn);
       continue;
     }
     const LogRecord& record = record_opt.value();
 
     if (record.header.type == LogRecordType::BEGIN) {
       write_end_record(current_txn, last_written_lsn[current_txn]);
-      next_lsn_to_undo.erase(current_txn);
       txns_resolved++;
       LOG_RECOVERY_MGR_INFO("Undo completed rollback of txn {} at BEGIN LSN {}", current_txn, current_lsn);
       continue;
@@ -169,14 +167,17 @@ int RollbackManager::undo_transactions(const std::unordered_map<txn_id, lsn_t>& 
     // undo next, so work already compensated in a prior crashed recovery isn't redone.
     if (record.header.type == LogRecordType::COMPENSATION) {
       CompensationPatch clr_patch{};
+      lsn_t next_lsn = record.header.prev_lsn;
       if (deserialize_compensation_patch(record.payload, clr_patch)) {
         clrs_skipped++;
+        next_lsn = clr_patch.undo_next_lsn;
         LOG_RECOVERY_MGR_DEBUG("Undo skipping CLR at LSN {} for txn {} -> jumping to undo_next_lsn {}",
-                               current_lsn, current_txn, clr_patch.undo_next_lsn);
-        next_lsn_to_undo[current_txn] = clr_patch.undo_next_lsn;
+                               current_lsn, current_txn, next_lsn);
       } else {
         LOG_RECOVERY_MGR_ERROR("Failed to deserialize COMPENSATION patch during undo_transactions");
-        next_lsn_to_undo[current_txn] = record.header.prev_lsn;
+      }
+      if (next_lsn != INVALID_LSN) {
+        undo_heap.emplace(next_lsn, current_txn);
       }
       continue;
     }
@@ -187,7 +188,9 @@ int RollbackManager::undo_transactions(const std::unordered_map<txn_id, lsn_t>& 
     if (undo_record(current_txn, record, last_written_lsn[current_txn])) {
       pages_undone++;
     }
-    next_lsn_to_undo[current_txn] = record.header.prev_lsn;
+    if (record.header.prev_lsn != INVALID_LSN) {
+      undo_heap.emplace(record.header.prev_lsn, current_txn);
+    }
   }
 
   LOG_RECOVERY_MGR_INFO(

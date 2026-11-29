@@ -11,11 +11,11 @@
 
 namespace letty {
 
-bool apply_payload_to_page(Page* page, uint16_t offset, const ByteBuffer& payload) {
+bool apply_slot_payload(Page* page, uint16_t slot_id, const ByteBuffer& payload) {
   SlottedPage slotted_page = SlottedPage::from_page(page);
-  if (!slotted_page.apply_slot_payload(offset, payload.data(), static_cast<uint32_t>(payload.size()))) {
+  if (!slotted_page.apply_slot_payload(slot_id, payload.data(), static_cast<uint32_t>(payload.size()))) {
     LOG_RECOVERY_MGR_WARN("Failed to apply slot payload at slot {} (size {}) on page {}",
-                          offset, payload.size(), page->get_page_id());
+                          slot_id, payload.size(), page->get_page_id());
     return false;
   }
   return true;
@@ -49,7 +49,7 @@ bool apply_page_header_patch(Page* page, const PageHeader& header) {
 bool apply_compensation(Page* page, const CompensationPatch& clr) {
   switch (clr.kind) {
     case CompensationKind::BytePatch:
-      return apply_payload_to_page(page, clr.offset, clr.payload);
+      return apply_slot_payload(page, clr.offset, clr.payload);
     case CompensationKind::DbMetadataRestore: {
       DbMetadataState state{};
       if (!deserialize_db_metadata_state(clr.payload, state)) {

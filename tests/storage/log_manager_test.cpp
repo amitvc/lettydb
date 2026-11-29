@@ -584,4 +584,44 @@ TEST_F(LogManagerTest, ExactSegmentBoundaryRecordRollsOverWithoutWrappingOffset)
   }
 }
 
+TEST_F(LogManagerTest, TruncateBeforeDeletesObsoleteSegmentsAndPreservesLsn) {
+  static constexpr uint32_t SMALL_SEGMENT = 128;
+  LogManager log_mgr(test_prefix_, SMALL_SEGMENT, 60000);
+
+  std::vector<lsn_t> lsns;
+  for (uint64_t i = 1; i <= 8; ++i) {
+    LogRecord rec{};
+    ASSERT_TRUE(build_transaction_record(LogRecordType::BEGIN, i, rec));
+    lsn_t lsn = log_mgr.append_record(rec);
+    ASSERT_NE(lsn, INVALID_LSN);
+    lsns.push_back(lsn);
+  }
+  ASSERT_TRUE(log_mgr.flush_to_lsn(lsns.back()));
+  ASSERT_GE(log_mgr.get_current_segment_id(), 2u);
+
+  EXPECT_EQ(log_mgr.truncate_before(INVALID_LSN), 0u);
+
+  lsn_t prev_next_lsn = log_mgr.get_next_lsn();
+  lsn_t safe_lsn = lsns.back();
+  uint32_t expected_min_seg = static_cast<uint32_t>(safe_lsn / SMALL_SEGMENT);
+  ASSERT_GT(expected_min_seg, 0u);
+
+  uint32_t removed = log_mgr.truncate_before(safe_lsn);
+  EXPECT_EQ(removed, expected_min_seg);
+  EXPECT_EQ(log_mgr.get_next_lsn(), prev_next_lsn);
+  EXPECT_FALSE(std::filesystem::exists(segment_path(0)));
+  EXPECT_TRUE(std::filesystem::exists(segment_path(expected_min_seg)));
+
+  LogRecord post_rec{};
+  ASSERT_TRUE(build_transaction_record(LogRecordType::BEGIN, 99, post_rec));
+  lsn_t post_lsn = log_mgr.append_record(post_rec);
+  EXPECT_EQ(post_lsn, prev_next_lsn);
+  ASSERT_TRUE(log_mgr.flush_to_lsn(post_lsn));
+
+  auto remaining = log_mgr.read_records_from(safe_lsn);
+  ASSERT_EQ(remaining.size(), 2u);
+  EXPECT_EQ(remaining[0].header.tran_id, 8u);
+  EXPECT_EQ(remaining[1].header.tran_id, 99u);
+}
+
 }  // namespace letty

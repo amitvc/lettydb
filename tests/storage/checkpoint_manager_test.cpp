@@ -326,6 +326,43 @@ TEST_F(CheckpointManagerTest, CheckpointWithNoActiveTransactions) {
   EXPECT_EQ(patch.active_transactions.size(), 0u);
 }
 
+TEST_F(CheckpointManagerTest, MinBeginLsnAndWalReclamationOnCheckpoint) {
+  txn_mgr_.reset();
+  log_mgr_.reset();
+  static constexpr uint32_t SMALL_WAL_SEGMENT = 128;
+  log_mgr_ = std::make_unique<LogManager>(wal_prefix_, SMALL_WAL_SEGMENT, 60000);
+  txn_mgr_ = std::make_unique<TransactionManager>(*log_mgr_);
+
+  EXPECT_EQ(txn_mgr_->get_min_begin_lsn(), INVALID_LSN);
+
+  uint64_t txn1 = txn_mgr_->begin();
+  lsn_t txn1_begin = txn_mgr_->get_last_lsn(txn1);
+  uint64_t txn2 = txn_mgr_->begin();
+  lsn_t txn2_begin = txn_mgr_->get_last_lsn(txn2);
+  EXPECT_EQ(txn_mgr_->get_min_begin_lsn(), txn1_begin);
+
+  ASSERT_TRUE(txn_mgr_->commit(txn1));
+  EXPECT_EQ(txn_mgr_->get_min_begin_lsn(), txn2_begin);
+
+  for (int i = 0; i < 6; ++i) {
+    uint64_t t = txn_mgr_->begin();
+    ASSERT_TRUE(txn_mgr_->commit(t));
+  }
+  ASSERT_GT(log_mgr_->get_current_segment_id(), 0u);
+
+  CheckpointManager checkpoint_mgr(db_path_, *bpm_, *log_mgr_, *txn_mgr_, 60000, 1024 * 1024);
+  ASSERT_TRUE(checkpoint_mgr.run_checkpoint());
+  EXPECT_TRUE(std::filesystem::exists(wal_prefix_ + ".0"));
+
+  ASSERT_TRUE(txn_mgr_->commit(txn2));
+  EXPECT_EQ(txn_mgr_->get_min_begin_lsn(), INVALID_LSN);
+
+  lsn_t next_before = log_mgr_->get_next_lsn();
+  ASSERT_TRUE(checkpoint_mgr.run_checkpoint());
+  EXPECT_FALSE(std::filesystem::exists(wal_prefix_ + ".0"));
+  EXPECT_GT(log_mgr_->get_next_lsn(), next_before);
+}
+
 }  // namespace letty
 
 

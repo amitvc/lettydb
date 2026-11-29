@@ -119,6 +119,21 @@ bool CheckpointManager::run_checkpoint() {
     return false;
   }
 
+  lsn_t safe_lsn = begin_checkpoint_lsn;
+  for (const auto& [page_id, rec_lsn] : dpt) {
+    if (rec_lsn != INVALID_LSN && rec_lsn < safe_lsn) {
+      safe_lsn = rec_lsn;
+    }
+  }
+  lsn_t min_begin_lsn = txn_manager_.get_min_begin_lsn();
+  if (min_begin_lsn != INVALID_LSN && min_begin_lsn < safe_lsn) {
+    safe_lsn = min_begin_lsn;
+  }
+  uint32_t removed_segments = log_manager_.truncate_before(safe_lsn);
+  if (removed_segments > 0) {
+    LOG_STORAGE_DEBUG("Reclaimed {} obsolete WAL segment(s) before LSN {}", removed_segments, safe_lsn);
+  }
+
   last_checkpoint_time_ = std::chrono::steady_clock::now();
   last_checkpoint_lsn_ = begin_checkpoint_lsn;
 

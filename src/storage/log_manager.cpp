@@ -357,6 +357,30 @@ bool LogManager::truncate() {
   return true;
 }
 
+uint32_t LogManager::truncate_before(lsn_t safe_lsn) {
+  std::lock_guard<std::mutex> lock(latch_);
+
+  if (safe_lsn == INVALID_LSN) {
+    return 0;
+  }
+
+  uint32_t min_keep_seg_id = segment_id_from_lsn(safe_lsn);
+  if (min_keep_seg_id > current_segment_id_) {
+    min_keep_seg_id = current_segment_id_;
+  }
+
+  uint32_t deleted_count = 0;
+  for (uint32_t seg_id : list_segment_ids()) {
+    if (seg_id < min_keep_seg_id) {
+      std::error_code ec;
+      if (std::filesystem::remove(segment_file_path(seg_id), ec)) {
+        ++deleted_count;
+      }
+    }
+  }
+  return deleted_count;
+}
+
 std::vector<LogRecord> LogManager::read_records_from(lsn_t start_lsn) {
   std::lock_guard<std::mutex> lock(latch_);
 

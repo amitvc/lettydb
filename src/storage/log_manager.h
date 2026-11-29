@@ -88,6 +88,18 @@ class LogManager {
   bool truncate();
 
   /**
+   * @brief Deletes WAL segment files strictly older than safe_lsn without resetting LSNs.
+   *
+   * Never deletes the currently active segment and never resets next_lsn_, preserving
+   * strict LSN monotonicity. Callers must ensure safe_lsn <= min(min_rec_lsn,
+   * min_active_txn_begin_lsn, last_begin_checkpoint_lsn).
+   *
+   * @param safe_lsn Oldest LSN still required for Redo, Undo, or Analysis.
+   * @return Number of obsolete WAL segment files removed.
+   */
+  uint32_t truncate_before(lsn_t safe_lsn);
+
+  /**
    * @brief Reads all valid records sequentially from WAL_HEADER_SIZE.
    * Stops at EOF or the first incomplete/corrupt record (e.g., torn tail write).
    * @return Valid records in append order.

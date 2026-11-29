@@ -58,16 +58,16 @@ std::optional<Slot> SlottedPage::get_slot(uint16_t slot_id) const {
   if (slot_id >= header_.num_slots) {
     return std::nullopt;
   }
-  const size_t off = slot_data_offset(slot_id);
-  return load_slot_from_bytes(data_ + off);
+  const size_t offset = slot_data_offset(slot_id);
+  return load_slot_from_bytes(data_ + offset);
 }
 
 bool SlottedPage::set_slot(uint16_t slot_id, const Slot& slot) {
   if (slot_id >= header_.num_slots) {
     return false;
   }
-  const size_t off = slot_data_offset(slot_id);
-  store_slot_to_bytes(data_ + off, slot);
+  const size_t offset = slot_data_offset(slot_id);
+  store_slot_to_bytes(data_ + offset, slot);
   return true;
 }
 

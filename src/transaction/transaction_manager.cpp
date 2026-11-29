@@ -170,6 +170,18 @@ lsn_t TransactionManager::get_flushed_lsn() const {
   return log_manager_.get_flushed_lsn();
 }
 
+lsn_t TransactionManager::get_min_begin_lsn() const {
+  std::lock_guard<std::mutex> lock(latch_);
+
+  lsn_t min_lsn = INVALID_LSN;
+  for (const auto& [txn_id, txn] : transactions_) {
+    if (txn.begin_lsn != INVALID_LSN && (min_lsn == INVALID_LSN || txn.begin_lsn < min_lsn)) {
+      min_lsn = txn.begin_lsn;
+    }
+  }
+  return min_lsn;
+}
+
 std::unordered_map<uint64_t, lsn_t> TransactionManager::get_active_transaction_table() const {
   std::lock_guard<std::mutex> lock(latch_);
 

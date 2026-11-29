@@ -114,6 +114,12 @@ class TransactionManager {
   lsn_t get_flushed_lsn() const;
 
   /**
+   * @brief Returns the earliest begin_lsn among currently active transactions,
+   *        or INVALID_LSN if no transactions are active.
+   */
+  lsn_t get_min_begin_lsn() const;
+
+  /**
    * @brief Returns a snapshot of the active transaction table for checkpoint persistence.
    *
    * Committed and aborted transactions are erased from transactions_ as soon as their
