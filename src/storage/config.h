@@ -44,6 +44,33 @@ namespace letty {
 
   // Default buffer pool size (number of page frames)
   static constexpr size_t DEFAULT_POOL_SIZE = 256;
+
+  /**
+   * @brief Row ID structure represents the location of where a particular tuple (AKA table row) is stored.
+   * It keeps the page_id and slot id. This information is enough to locate the page that contains the row and read it.
+   *
+   */
+  struct RID {
+    page_id_t page_id = INVALID_PAGE_ID;
+    uint16_t slot_id = 0;
+
+    static constexpr size_t SERIALIZED_SIZE = sizeof(page_id_t) + sizeof(uint16_t);
+
+    bool is_valid() const { return page_id != INVALID_PAGE_ID; }
+
+    bool operator==(const RID& other) const {
+      return page_id == other.page_id && slot_id == other.slot_id;
+    }
+
+    bool operator!=(const RID& other) const { return !(*this == other); }
+
+    bool operator<(const RID& other) const {
+      if (page_id != other.page_id) {
+        return page_id < other.page_id;
+      }
+      return slot_id < other.slot_id;
+    }
+  };
 }
 
 

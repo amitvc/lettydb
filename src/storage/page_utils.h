@@ -156,6 +156,18 @@ inline void store_slot_to_bytes(Byte* data, const Slot& value) {
   write_le16(cursor, value.length);
 }
 
+inline RID load_rid_from_bytes(const Byte* data) {
+  RID value{};
+  value.page_id = static_cast<page_id_t>(read_le32(data));
+  value.slot_id = read_le16(data + sizeof(uint32_t));
+  return value;
+}
+
+inline void store_rid_to_bytes(Byte* data, const RID& value) {
+  write_le32(data, static_cast<uint32_t>(value.page_id));
+  write_le16(data + sizeof(uint32_t), value.slot_id);
+}
+
 /**
  * @brief Reads an on-disk struct from a page buffer at the given offset.
  *

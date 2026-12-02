@@ -3,7 +3,7 @@
 //
 
 #include "rollback_manager.h"
-
+#include <functional>
 #include <optional>
 #include <queue>
 #include <utility>
@@ -134,7 +134,8 @@ int RollbackManager::undo_transactions(const std::unordered_map<txn_id, lsn_t>& 
   }
 
   LOG_RECOVERY_MGR_INFO("Starting Undo phase for {} loser transaction(s)", active_transactions.size());
-  std::priority_queue<std::pair<lsn_t, txn_id>> undo_heap;
+  using UndoItem = std::pair<lsn_t, txn_id>;  // {next_undo_lsn, txn_id}
+  std::priority_queue<UndoItem, std::vector<UndoItem>, std::less<UndoItem>> undo_heap;
   for (const auto& [txn, lsn] : active_transactions) {
     if (lsn != INVALID_LSN) {
       undo_heap.emplace(lsn, txn);
