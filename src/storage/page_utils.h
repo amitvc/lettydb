@@ -3,6 +3,7 @@
 
 #include "buffer/buffer_pool_manager.h"
 #include "buffer/page_guard.h"
+#include "byte_codec.h"
 #include "config.h"
 #include "slotted_page.h"
 #include "storage_def.h"
@@ -14,52 +15,6 @@
 #include <type_traits>
 
 namespace letty {
-
-inline void write_le16(Byte* dest, uint16_t value) {
-  dest[0] = static_cast<Byte>(value & 0xFF);
-  dest[1] = static_cast<Byte>((value >> 8) & 0xFF);
-}
-
-inline uint16_t read_le16(const Byte* src) {
-  return static_cast<uint16_t>(src[0]) |
-      (static_cast<uint16_t>(src[1]) << 8);
-}
-
-inline void write_le32(Byte* dest, uint32_t value) {
-  dest[0] = static_cast<Byte>(value & 0xFF);
-  dest[1] = static_cast<Byte>((value >> 8) & 0xFF);
-  dest[2] = static_cast<Byte>((value >> 16) & 0xFF);
-  dest[3] = static_cast<Byte>((value >> 24) & 0xFF);
-}
-
-inline uint32_t read_le32(const Byte* src) {
-  return static_cast<uint32_t>(src[0]) |
-      (static_cast<uint32_t>(src[1]) << 8) |
-      (static_cast<uint32_t>(src[2]) << 16) |
-      (static_cast<uint32_t>(src[3]) << 24);
-}
-
-inline void write_le64(Byte* dest, uint64_t value) {
-  dest[0] = static_cast<Byte>(value & 0xFF);
-  dest[1] = static_cast<Byte>((value >> 8) & 0xFF);
-  dest[2] = static_cast<Byte>((value >> 16) & 0xFF);
-  dest[3] = static_cast<Byte>((value >> 24) & 0xFF);
-  dest[4] = static_cast<Byte>((value >> 32) & 0xFF);
-  dest[5] = static_cast<Byte>((value >> 40) & 0xFF);
-  dest[6] = static_cast<Byte>((value >> 48) & 0xFF);
-  dest[7] = static_cast<Byte>((value >> 56) & 0xFF);
-}
-
-inline uint64_t read_le64(const Byte* src) {
-  return static_cast<uint64_t>(src[0]) |
-      (static_cast<uint64_t>(src[1]) << 8) |
-      (static_cast<uint64_t>(src[2]) << 16) |
-      (static_cast<uint64_t>(src[3]) << 24) |
-      (static_cast<uint64_t>(src[4]) << 32) |
-      (static_cast<uint64_t>(src[5]) << 40) |
-      (static_cast<uint64_t>(src[6]) << 48) |
-      (static_cast<uint64_t>(src[7]) << 56);
-}
 
 /**
  * @brief Computes standard IEEE 802.3 CRC32 checksum over a byte buffer.
@@ -76,48 +31,6 @@ inline uint32_t compute_crc32(const Byte* data, size_t length) {
     }
   }
   return ~crc;
-}
-
-inline PageHeader load_page_header_from_bytes(const Byte* data) {
-  const Byte* cursor = data;
-  PageHeader value{};
-  value.page_lsn = static_cast<lsn_t>(read_le64(cursor));
-  cursor += sizeof(uint64_t);
-
-  value.next_page_id = static_cast<page_id_t>(read_le32(cursor));
-  cursor += sizeof(uint32_t);
-
-  value.prev_page_id = static_cast<page_id_t>(read_le32(cursor));
-  cursor += sizeof(uint32_t);
-
-  value.table_id = read_le16(cursor);
-  cursor += sizeof(uint16_t);
-
-  value.page_type = static_cast<PageType>(*cursor);
-  cursor += sizeof(uint8_t);
-
-  value.reserved = static_cast<uint8_t>(*cursor);
-  return value;
-}
-
-inline void store_page_header_to_bytes(Byte* data, const PageHeader& value) {
-  Byte* cursor = data;
-  write_le64(cursor, static_cast<uint64_t>(value.page_lsn));
-  cursor += sizeof(uint64_t);
-
-  write_le32(cursor, static_cast<uint32_t>(value.next_page_id));
-  cursor += sizeof(uint32_t);
-
-  write_le32(cursor, static_cast<uint32_t>(value.prev_page_id));
-  cursor += sizeof(uint32_t);
-
-  write_le16(cursor, value.table_id);
-  cursor += sizeof(uint16_t);
-
-  *cursor = static_cast<Byte>(value.page_type);
-  cursor += sizeof(uint8_t);
-
-  *cursor = static_cast<Byte>(value.reserved);
 }
 
 inline SlotDirectoryHeader load_header_from_bytes(const Byte* data) {
@@ -157,47 +70,33 @@ inline void store_slot_to_bytes(Byte* data, const Slot& value) {
 }
 
 /**
- * @brief Reads an on-disk struct from a page buffer at the given offset.
+ * @brief Decodes an on-disk struct from a page buffer at the given offset.
  *
- * Copies sizeof(T) bytes from the page into a local instance of T. This is the
- * safe way to read header-like structs (PageHeader, SlottedPageHeader, Slot,
- * etc.) without relying on pointer casts into the buffer.
+ * Declared only. Each on-disk struct provides an explicit specialization that
+ * decodes little-endian bytes, so an unsupported type fails at link time
+ * instead of silently copying host-order bytes.
  *
- * @tparam T The on-disk struct type to read. Must be trivially copyable.
+ * @tparam T The on-disk struct type to read.
  * @param page The pinned page to read from.
  * @param offset Byte offset within the page (default 0).
- * @return A value-initialized T filled with the page's bytes.
+ * @return The decoded struct in host byte order.
  */
 template <typename T>
-T load_page_layout(Page* page, size_t offset = 0) {
-  static_assert(std::is_trivially_copyable_v<T>);
-  assert(page != nullptr);
-  assert(offset + sizeof(T) <= DEFAULT_PAGE_SIZE);
-
-  T value{};
-  std::memcpy(&value, page->get_data() + offset, sizeof(T));
-  return value;
-}
+T load_page_layout(Page* page, size_t offset = 0);
 
 /**
- * @brief Writes an on-disk struct into a page buffer at the given offset.
+ * @brief Encodes an on-disk struct into a page buffer at the given offset.
  *
- * Copies the raw bytes of value into the page. The caller is responsible for
- * marking the page dirty in BufferPoolManager so the changes survive eviction.
+ * Declared only; see load_page_layout. The caller is responsible for marking
+ * the page dirty in BufferPoolManager so the changes survive eviction.
  *
- * @tparam T The on-disk struct type to write. Must be trivially copyable.
+ * @tparam T The on-disk struct type to write.
  * @param page The pinned page to write to.
- * @param value The struct whose bytes will be copied into the page.
+ * @param value The struct to encode as little-endian bytes.
  * @param offset Byte offset within the page (default 0).
  */
 template <typename T>
-void store_page_layout(Page* page, const T& value, size_t offset = 0) {
-  static_assert(std::is_trivially_copyable_v<T>);
-  assert(page != nullptr);
-  assert(offset + sizeof(T) <= DEFAULT_PAGE_SIZE);
-
-  std::memcpy(page->get_data() + offset, &value, sizeof(T));
-}
+void store_page_layout(Page* page, const T& value, size_t offset = 0);
 
 template <> inline PageHeader load_page_layout<PageHeader>(Page* page, size_t offset) {
   assert(page != nullptr);
