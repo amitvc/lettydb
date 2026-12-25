@@ -4,6 +4,7 @@
 #include <cstring>
 #include <iostream>
 #include <shared_mutex>
+#include "storage/byte_codec.h"
 #include "storage/config.h"
 #include "storage/storage_def.h"
 
@@ -86,14 +87,12 @@ class Page {
 
   inline PageHeader get_header() const {
     assert(data_ != nullptr);
-    PageHeader header{};
-    std::memcpy(&header, data_, PAGE_HEADER_SIZE);
-    return header;
+    return load_page_header_from_bytes(reinterpret_cast<const Byte*>(data_));
   }
 
   inline void set_header(const PageHeader& header) {
     assert(data_ != nullptr);
-    std::memcpy(data_, &header, PAGE_HEADER_SIZE);
+    store_page_header_to_bytes(reinterpret_cast<Byte*>(data_), header);
   }
 
   inline lsn_t get_page_lsn() const {

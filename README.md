@@ -1,6 +1,18 @@
 # LettyDB
 
-LettyDB is a disk-based relational database written from scratch in C++17 to explore how databases work internally. It implements its own SQL frontend, page storage, buffer pool, write-ahead log (WAL), ARIES crash recovery, page allocator, catalog, and query executor. External dependencies are used only for the CLI, logging, formatting, and tests; the core database engine is written without external libraries.
+LettyDB is a disk-based relational database written in C++17 to understand and document how databases work internally. It implements its own SQL frontend, 4 KiB page storage, buffer pool, segmented write-ahead log (WAL), ARIES crash recovery, page allocator, catalog, and query executor. External dependencies are used only for the CLI, logging, formatting, and tests; the core database engine uses no external libraries. A free companion book documenting the architecture and implementation is in progress and will be available at [lettydb.com](https://lettydb.com)
+
+## In memory of Letty
+
+Renamed from `minidb` in honor of Letty—my best friend's dog who spent over a decade with us before passing away. She is missed every day.
+
+## Current milestone & verified scale
+
+**Current milestone: [`v0.7-simplified-storage`](https://github.com/amitvc/lettydb/tree/v0.7-simplified-storage).** You can create tables, insert and query rows, delete data, compact tables, inspect on-disk storage from the CLI, and recover automatically from crashes with full WAL durability and transactional rollback.
+
+- **Verified stress test:** 100 million rows (2.87 GB across 200 tables)
+- **Concurrency:** 10 concurrent writer threads + 3 concurrent reader threads
+- **Throughput:** ~83k rows/s with 26k+ concurrent scans, full SQL parsing, and WAL durability
 
 **Current milestone: [`v0.7-simplified-storage`](https://github.com/amitvc/lettydb/tree/v0.7-simplified-storage).** You can create tables, insert and query rows, delete data, compact tables, inspect the underlying storage from the CLI, and recover automatically from process crashes with full WAL durability and transactional rollback.
 
@@ -201,12 +213,13 @@ Redirected input still produces CLI banners, prompts, and formatted results.
 
 ## What is next
 
-Longer-term goals include:
+The goal is a clean, readable, and well-documented educational engine rather than full production feature parity. Remaining milestones for v1:
 
-- Multi-statement explicit SQL transactions (`BEGIN`, `COMMIT`, `ROLLBACK`) and concurrency control / isolation levels.
-- B+ tree indexing and query optimization.
-- Broader SQL execution support (`UPDATE`, `DROP TABLE`, joins, and aggregates).
-- A TCP client/server interface for remote connections.
+- **B+ tree indexing** (in progress) with WAL-backed page splits and latching.
+- **Minimal multi-statement transactions** (`BEGIN`, `COMMIT`, `ROLLBACK`) tied to the existing ARIES redo/undo path.
+- **Companion book completion** at [lettydb.com](https://lettydb.com), mapped directly to the codebase.
+
+*Optional later experiments:* library/embedded packaging and a minimal standalone Postgres (`psql`) wire-protocol spike.
 
 ## Tests and API documentation
 
